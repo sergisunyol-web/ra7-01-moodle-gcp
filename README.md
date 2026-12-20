@@ -333,7 +333,7 @@ En uns 8 minuts, sense cap pas manual, el Moodle responia per HTTPS: `http://` r
 
 En fer el canvi va aparèixer un segon problema: Certbot, si troba `RewriteEngine` al fitxer, no l'afegeix al `VirtualHost`, i la redirecció a HTTPS deixava de funcionar. Per això la plantilla també activa `RewriteEngine On` a nivell de `VirtualHost`. Vaig refer l'host virtual de la VM de prova des de la plantilla nova i tornar a executar `setup_letsencrypt_https.sh`: redirecció 301 a HTTPS, `exampleshimroute2.php` → 302, pàgina d'entrada 200 i `checks.php` → «All 'status' checks OK». El mateix canvi està aplicat al servidor bo.
 
-`[REVISA: la VM moodle-prova encara existeix; esborra-la (Compute Engine → VM instances → moodle-prova → Suprimir) quan l'hagis vist o n'hagis fet captura]`
+Acabada la prova, vaig esborrar la VM `moodle-prova` amb el seu disc (Compute Engine → Instàncies de VM → moodle-prova → Estat de la VM → Borrar). Com que la seva IP era efímera, no va quedar cap IP reservada per alliberar.
 
 ## 3. Activitat 3. La personalització
 
