@@ -2,7 +2,8 @@
 // configura_attendance.php: configura el connector Attendance (mod_attendance).
 //
 // Ús (al servidor, com a www-data):
-//   sudo -u www-data php configura_attendance.php [--curs=PROVA] [--professor=profe1] [--sessio-ara]
+//   sudo -u www-data php configura_attendance.php [--curs=PROVA] [--professor=profe1]
+//                                                 [--activitat="Assistència"] [--sessio-ara]
 //
 // Fa, i es pot tornar a executar sense duplicar res:
 //   1. Paràmetres del lloc (Administració del lloc → Connectors → Mòduls d'activitat → Attendance).
@@ -10,7 +11,9 @@
 //   3. Avís d'absències per defecte i a cada activitat del curs.
 //   4. Activitats del curs: nota sobre 10 i 10 sessions setmanals (dilluns de 9 a 11)
 //      del 11/01/2027 al 15/03/2027, amb automarcatge per part de l'alumnat.
-//   5. Amb --sessio-ara, una sessió oberta ara mateix (1 hora) per provar l'automarcatge.
+//   5. Amb --sessio-ara, una sessió nova oberta ara mateix (1 hora) per provar l'automarcatge
+//      (aquesta sí que se'n crea una de nova cada vegada).
+// Sense --activitat es configuren totes les activitats Attendance del curs.
 
 define('CLI_SCRIPT', true);
 require('/var/www/moodle/config.php');
@@ -19,21 +22,22 @@ require_once($CFG->dirroot . '/mod/attendance/lib.php');
 require_once($CFG->dirroot . '/mod/attendance/locallib.php');
 
 [$opts] = cli_get_params(
-    ['curs' => 'PROVA', 'professor' => 'profe1', 'sessio-ara' => false, 'help' => false],
+    ['curs' => 'PROVA', 'professor' => 'profe1', 'activitat' => '', 'sessio-ara' => false, 'help' => false],
     ['h' => 'help']
 );
 // Moodle desa la descripció de les sessions com a fitxers de l'usuari actual: cal un usuari.
 \core\session\manager::set_user(get_admin());
 
 if ($opts['help']) {
-    echo "Ús: php configura_attendance.php [--curs=PROVA] [--professor=profe1] [--sessio-ara]\n";
+    echo "Ús: php configura_attendance.php [--curs=PROVA] [--professor=profe1] [--activitat=NOM] [--sessio-ara]\n";
     exit(0);
 }
 
 $assumpte = "Avís d'assistència";
+// Moodle substitueix %warningpercent% i %percent% per un número sense el símbol %: per això «%%».
 $missatge = "Hola %userfirstname%,\n\n"
-    . "La teva assistència a %coursename% (%attendancename%) ha baixat per sota del %warningpercent% "
-    . "i ara és del %percent%.\n\n"
+    . "La teva assistència a %coursename% (%attendancename%) ha baixat per sota del %warningpercent%% "
+    . "i ara és del %percent%%.\n\n"
     . "Recorda que per mantenir l'avaluació contínua has d'assistir com a mínim al 80% de les classes. "
     . "Si tens algun problema, parla amb el teu professor o tutor.\n\n"
     . "Campus virtual Institut Turó Blau";
@@ -70,9 +74,17 @@ $nouacronim = ['P' => 'P', 'L' => 'R', 'E' => 'J', 'A' => 'A'];
 function configura_estats(int $attendanceid, array $estats, array $nouacronim): void {
     global $DB;
     foreach ($estats as $original => $dades) {
-        $estat = $DB->get_record_select('attendance_statuses',
-            'attendanceid = ? AND setnumber = 0 AND deleted = 0 AND (acronym = ? OR acronym = ?)',
-            [$attendanceid, $original, $nouacronim[$original]]);
+        // Primer l'acrònim original (L, E...) i, si ja no hi és, el nou (R, J...):
+        // així no es confon amb un estat propi que ja es digués R o J.
+        $estat = false;
+        foreach (array_unique([$original, $nouacronim[$original]]) as $acronim) {
+            $trobats = $DB->get_records('attendance_statuses',
+                ['attendanceid' => $attendanceid, 'setnumber' => 0, 'deleted' => 0, 'acronym' => $acronim], 'id', '*', 0, 1);
+            if ($trobats) {
+                $estat = reset($trobats);
+                break;
+            }
+        }
         if (!$estat) {
             echo "  (no hi ha l'estat {$original} a l'activitat {$attendanceid})\n";
             continue;
@@ -97,6 +109,9 @@ function configura_avis(int $idnumber, string $assumpte, string $missatge, strin
     ];
     if ($avis) {
         $dades->id = $avis->id;
+        // Es conserven els altres destinataris que el professor hagi afegit des de Moodle.
+        $llista = array_filter(array_merge(explode(',', (string) $avis->thirdpartyemails), explode(',', $tercers)));
+        $dades->thirdpartyemails = implode(',', array_unique($llista));
         $DB->update_record('attendance_warning', $dades);
     } else {
         $DB->insert_record('attendance_warning', $dades);
@@ -110,7 +125,16 @@ $curs = $DB->get_record('course', ['shortname' => $opts['curs']], '*', MUST_EXIS
 $professor = $DB->get_record('user', ['username' => $opts['professor'], 'deleted' => 0], 'id', MUST_EXIST);
 $zona = new DateTimeZone('Europe/Madrid');
 
-foreach ($DB->get_records('attendance', ['course' => $curs->id]) as $att) {
+$filtre = ['course' => $curs->id];
+if ($opts['activitat'] !== '') {
+    $filtre['name'] = $opts['activitat'];
+}
+$activitats = $DB->get_records('attendance', $filtre);
+if (!$activitats) {
+    cli_error("No hi ha cap activitat Attendance al curs {$opts['curs']}" .
+        ($opts['activitat'] !== '' ? " amb el nom «{$opts['activitat']}»" : ''));
+}
+foreach ($activitats as $att) {
     $cm = get_coursemodule_from_instance('attendance', $att->id, $curs->id, false, MUST_EXIST);
     echo "Activitat «{$att->name}» (id {$att->id}):\n";
 
@@ -148,7 +172,9 @@ foreach ($DB->get_records('attendance', ['course' => $curs->id]) as $att) {
     }
     $noves = 0;
     foreach ($sessions as $s) {
-        if ($DB->record_exists('attendance_sessions', ['attendanceid' => $att->id, 'description' => $s['descripcio']])) {
+        // Es compara per data i hora d'inici: la descripció és un camp de text i Moodle
+        // no permet fer-la servir en una condició (amb la depuració activada dona error).
+        if ($DB->record_exists('attendance_sessions', ['attendanceid' => $att->id, 'sessdate' => $s['inici']])) {
             continue;
         }
         $structure->add_session((object) [

@@ -449,6 +449,7 @@ L'alternativa des del web és descarregar el ZIP de https://moodle.org/plugins/m
 # www-data no pot llegir la carpeta personal: es copia a /tmp
 sudo cp scripts/configura_attendance.php /tmp/
 sudo -u www-data php /tmp/configura_attendance.php --curs=PROVA --professor=profe1
+# opcions: --activitat="Assistència" (només aquesta activitat), --sessio-ara (sessió de prova oberta ara)
 ```
 
 Abans he canviat el fus horari del lloc, que era `Europe/London`, a `Europe/Madrid`, perquè les hores de les sessions siguin les de Vic:
