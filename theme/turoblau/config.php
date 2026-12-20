@@ -22,7 +22,7 @@
  * es repeteixen amb els mateixos valors que a theme/boost/config.php.
  *
  * @package    theme_turoblau
- * @copyright  2026 Sergi [COGNOMS]
+ * @copyright  2026 Sergi
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 

@@ -20,7 +20,7 @@ namespace theme_turoblau\privacy;
  * El tema no desa cap dada personal (API de privadesa).
  *
  * @package    theme_turoblau
- * @copyright  2026 Sergi [COGNOMS]
+ * @copyright  2026 Sergi
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class provider implements \core_privacy\local\metadata\null_provider {

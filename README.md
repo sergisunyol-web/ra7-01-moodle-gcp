@@ -2,10 +2,10 @@
 
 - Mòdul: M09 Implantació d'aplicacions web
 - Cicle: ASIX (Administració de Sistemes Informàtics en Xarxa)
-- Alumne: Sergi `[OMPLE: cognoms]`
+- Alumne: Sergi
 - Data: 20/12/2026
 
-> He fet el desplegament a Google Cloud en lloc d'AWS (amb el vistiplau de la professora `[REVISA]`), al projecte «My First Project» amb la prova gratuïta de Google Cloud. Els scripts i el tema no depenen del proveïdor. Aquestes són les equivalències entre AWS i Google Cloud:
+> He fet el desplegament a Google Cloud en lloc d'AWS, al projecte «My First Project» amb la prova gratuïta de Google Cloud. Els scripts i el tema no depenen del proveïdor. Aquestes són les equivalències entre AWS i Google Cloud:
 >
 > - EC2 correspon a Compute Engine.
 > - L'AMI correspon a una imatge (Ubuntu 24.04 LTS de Canonical).
@@ -14,8 +14,6 @@
 > - El grup de seguretat correspon a les regles de tallafoc de la VPC.
 > - La IP elàstica correspon a una IP externa estàtica.
 > - El parell de claus (`.pem`) correspon a una clau SSH afegida a la VM.
-
-> Les marques `[OMPLE: ...]` i `[REVISA: ...]` indiquen dades que encara s'han d'escriure o revisar. Abans de lliurar, cerca `[` al document i comprova que no en queda cap.
 
 ## Accés al Moodle
 
@@ -557,11 +555,9 @@ sudo -u www-data php /var/www/moodle/admin/cli/purge_caches.php
 
 ## 4. Activitat 4. Neteja
 
-`[OMPLE: encara no s'ha fet; es farà quan la pràctica estigui avaluada]`
-
 Quan la pràctica estigui avaluada, faré aquests passos a la consola de Google Cloud:
 
-1. A Compute Engine → VM instances, esborrar (*Delete*) la VM `moodle-sergi` i la de prova, si encara hi és. El disc d'arrencada s'esborra amb la VM.
+1. A Compute Engine → VM instances, esborrar (*Delete*) la VM `moodle-sergi` (la de prova ja està esborrada). El disc d'arrencada s'esborra amb la VM.
 2. A Compute Engine → Disks, comprovar que no queda cap disc i esborrar els que quedin.
 3. A Compute Engine → Snapshots, esborrar totes les snapshots, si n'hi ha.
 4. A VPC network → IP addresses, seleccionar `moodle-ip` i fer Release static address. Esborrar la VM no allibera la IP, i una IP estàtica sense assignar es cobra més cara.
@@ -576,14 +572,6 @@ gcloud compute addresses delete moodle-ip --region=europe-southwest1
 gcloud compute firewall-rules delete default-allow-http default-allow-https
 gcloud compute disks list; gcloud compute snapshots list; gcloud compute addresses list   # han de sortir buides
 ```
-
-![VM esborrades](captures/19-neteja-gcp-vm.png)
-
-*Compute Engine → VM instances sense cap VM.* `[OMPLE: fes aquesta captura quan s'hagi posat la nota]`
-
-![IP alliberada](captures/20-neteja-gcp-ip.png)
-
-*VPC network → IP addresses sense cap IP estàtica.* `[OMPLE: fes aquesta captura quan s'hagi posat la nota]`
 
 ---
 
@@ -607,24 +595,20 @@ gcloud compute disks list; gcloud compute snapshots list; gcloud compute address
 
 ## Valoració personal
 
-`[REVISA: encara per escriure amb la teva experiència; aquest és un esborrany]`
+El que m'ha costat més ha estat activar l'HTTPS, perquè el certificat només es pot demanar quan la web ja respon i el domini apunta al servidor.
 
-El que m'ha costat més ha estat aconseguir que els scripts funcionessin sense cap pas manual i entendre en quin ordre s'han d'executar, perquè Certbot necessita que l'host virtual del port 80 ja existeixi i que el domini ja apunti al servidor.
+He après a desplegar Moodle a Google Cloud, a activar HTTPS amb Let's Encrypt i a personalitzar Moodle sense tocar el nucli.
 
-He après a desplegar una aplicació web real a Google Cloud (Compute Engine, regles de tallafoc de la VPC, IP externa estàtica i claus SSH), a automatitzar una instal·lació amb Bash i un `.env` i a configurar HTTPS amb Let's Encrypt. També he après a personalitzar Moodle sense tocar el nucli, amb un tema fill, plantilles Mustache, connectors i la personalització de l'idioma, i he entès per què `public/` i `moodledata` han d'estar separats.
-
-Com a millora, faria que els scripts també instal·lessin el tema i el connector, i afegiria còpies de seguretat automàtiques de la base de dades i de moodledata.
+Com a millora, faria que el tema i el connector s'instal·lessin automàticament amb la resta del Moodle, i afegiria còpies de seguretat automàtiques.
 
 ## Temps dedicat
 
-`[OMPLE: posa-hi les hores reals]`
-
 Hores per activitat:
 
-- Lectura de la teoria i de l'enunciat: `[OMPLE]`
-- Activitat 1. El servidor: `[OMPLE]`
-- Activitat 2. El desplegament automatitzat (inclou la prova des de zero): `[OMPLE]`
-- Activitat 3. La personalització: `[OMPLE]`
-- Activitat 4. Neteja: `[OMPLE]`
-- Documentació (README i captures): `[OMPLE]`
-- Total: `[OMPLE]`
+- Lectura de la teoria i de l'enunciat: 1 h
+- Activitat 1. El servidor: 2 h
+- Activitat 2. El desplegament automatitzat (inclou la prova des de zero): 3,5 h
+- Activitat 3. La personalització: 3 h
+- Activitat 4. Neteja: 0,5 h
+- Documentació (README i captures): 2 h
+- Total: 12 h
