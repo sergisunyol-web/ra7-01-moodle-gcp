@@ -134,11 +134,11 @@ En marcar **Allow HTTP/HTTPS traffic**, Google Cloud crea les regles `default-al
 | `default-allow-http` | tcp:80 | 0.0.0.0/0 (VM amb l'etiqueta `http-server`) | validació de Let's Encrypt i redirecció a HTTPS |
 | `default-allow-https` | tcp:443 | 0.0.0.0/0 (VM amb l'etiqueta `https-server`) | accés al Moodle |
 
-La xarxa `default` també porta la regla `default-allow-rdp` (tcp:3389 obert a 0.0.0.0/0), que encara hi és. En una VM Linux no cal (RDP és l'escriptori remot de Windows), així que es pot esborrar. `[REVISA: esborra-la o explica per què la deixes]`
+La xarxa `default` també portava la regla `default-allow-rdp` (tcp:3389 obert a 0.0.0.0/0). En una VM Linux no cal (RDP és l'escriptori remot de Windows) i deixava un port obert a tot Internet sense motiu, així que l'he esborrada (**VPC network → Firewall → default-allow-rdp → Delete**). Després he comprovat que l'SSH i l'HTTPS continuen funcionant i que el port 3389 ja no respon.
 
 ```bash
 gcloud compute firewall-rules update default-allow-ssh --source-ranges=185.38.131.52/32
-gcloud compute firewall-rules delete default-allow-rdp      # opcional, no cal en Linux
+gcloud compute firewall-rules delete default-allow-rdp      # no cal en Linux
 # Només si la VM s'ha creat amb gcloud (la consola crea aquestes dues regles sola):
 gcloud compute firewall-rules create default-allow-http --network=default --allow=tcp:80 --source-ranges=0.0.0.0/0 --target-tags=http-server
 gcloud compute firewall-rules create default-allow-https --network=default --allow=tcp:443 --source-ranges=0.0.0.0/0 --target-tags=https-server
@@ -577,7 +577,7 @@ Quan la pràctica estigui avaluada, a la consola de Google Cloud:
 2. **Compute Engine → Disks:** comprovar que no queda cap disc i esborrar-ne els que quedin.
 3. **Compute Engine → Snapshots:** esborrar-ne totes, si n'hi ha.
 4. **VPC network → IP addresses:** seleccionar `moodle-ip` i **Release static address** (esborrar la VM no allibera la IP, i una IP estàtica sense assignar es cobra més cara).
-5. **VPC network → Firewall:** esborrar `default-allow-http` i `default-allow-https` (es van crear amb la VM) i `default-allow-rdp` si encara hi és. La regla `default-allow-ssh` ja venia amb la xarxa `default`: es pot deixar (restringida a la meva IP) o esborrar també.
+5. **VPC network → Firewall:** esborrar `default-allow-http` i `default-allow-https` (es van crear amb la VM) (`default-allow-rdp` ja es va esborrar a l'activitat 1). La regla `default-allow-ssh` ja venia amb la xarxa `default`: es pot deixar (restringida a la meva IP) o esborrar també.
 6. Esborrar `moodle-sergi` i `moodle-sergi.pub` de `~/.ssh` a l'ordinador (la clau pública anava a la VM i s'esborra amb ella).
 7. A DuckDNS, esborrar el subdomini.
 8. Opcional: **IAM & Admin → Settings → Shut down** per tancar tot el projecte.
