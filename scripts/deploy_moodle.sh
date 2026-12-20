@@ -51,6 +51,7 @@ if [ ! -f /etc/apache2/sites-available/moodle.conf ]; then
     export DOMINI
     envsubst '${DOMINI}' < ../conf/moodle.conf > /etc/apache2/sites-available/moodle.conf
 fi
+a2enmod rewrite        # el router de Moodle el necessita (conf/moodle.conf)
 a2ensite moodle.conf
 a2dissite 000-default.conf
 apache2ctl configtest

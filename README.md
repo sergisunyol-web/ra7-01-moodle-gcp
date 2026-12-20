@@ -188,7 +188,7 @@ ssh -i ~/.ssh/moodle-sergi sergi@34.175.231.215
 | Script | Què fa |
 |---|---|
 | `install_lamp.sh` | Instal·la Apache, MariaDB 11.4 (del repositori oficial de MariaDB, perquè Moodle 5.3 demana com a mínim la 11.4 i Ubuntu 24.04 porta la 10.11) i PHP 8.3 amb les extensions que demana Moodle; posa `max_input_vars = 5000` al `php.ini` d'Apache i al de la CLI. |
-| `deploy_moodle.sh` | Descarrega la darrera versió de Moodle 5.3 (branca `stable503`) a `/var/www/moodle`, instal·la Composer (paquet `composer` d'Ubuntu) i executa `composer install --no-dev --classmap-authoritative` com a `www-data` (el `.tgz` no porta la carpeta `vendor/`), crea `/var/moodledata` (propietari `www-data`, permisos `0770`), crea la base de dades `utf8mb4` i l'usuari, instal·la l'host virtual `conf/moodle.conf` (DocumentRoot a `public/` i `FallbackResource /r.php`), instal·la Moodle amb `admin/cli/install.php` en mode no interactiu, afegeix `$CFG->routerconfigured = true;` al `config.php` i configura el cron de `www-data` cada minut. |
+| `deploy_moodle.sh` | Descarrega la darrera versió de Moodle 5.3 (branca `stable503`) a `/var/www/moodle`, instal·la Composer (paquet `composer` d'Ubuntu) i executa `composer install --no-dev --classmap-authoritative` com a `www-data` (el `.tgz` no porta la carpeta `vendor/`), crea `/var/moodledata` (propietari `www-data`, permisos `0770`), crea la base de dades `utf8mb4` i l'usuari, activa `mod_rewrite` i instal·la l'host virtual `conf/moodle.conf` (DocumentRoot a `public/`, `FallbackResource /r.php` i una regla de `mod_rewrite` que envia a `r.php` les adreces que no són fitxers), instal·la Moodle amb `admin/cli/install.php` en mode no interactiu, afegeix `$CFG->routerconfigured = true;` al `config.php` i configura el cron de `www-data` cada minut. |
 | `setup_letsencrypt_https.sh` | Instal·la Certbot i demana el certificat de Let's Encrypt en mode no interactiu; Certbot crea l'host virtual del port 443 i redirigeix el port 80 cap a HTTPS. Acaba amb `certbot renew --dry-run --no-random-sleep-on-renew` per comprovar la renovació automàtica. |
 
 Tots tres comencen amb `#!/bin/bash` i `set -ex` (s'aturen al primer error i mostren cada ordre) i carreguen les dades que canvien del fitxer `.env` amb `source .env`. El `.env` és al `.gitignore`; al repositori només hi ha el `.env.example`:
@@ -306,9 +306,34 @@ En entrar per primer cop com a administrador, Moodle proposa registrar el lloc a
 
 ### 2.4 Prova des de zero
 
-`[REVISA: encara no s'ha fet]` Per comprovar que els scripts no necessiten cap pas manual, cal crear una segona VM nova amb les mateixes opcions, fer-hi apuntar el domini (o assignar-li la IP externa estàtica), executar-hi els tres scripts sense tocar res més i explicar-ne aquí el resultat. Després s'ha d'esborrar la VM de prova.
+Per comprovar que els scripts no necessiten cap pas manual, el 20/12/2026 vaig crear una segona VM nova, `moodle-prova`, amb les mateixes opcions que `moodle-sergi` (Compute Engine → *Crear una similar*: `europe-southwest1-b`, `e2-small`, Ubuntu 24.04 LTS, disc de 20 GB, la mateixa clau SSH) però amb una IP externa efímera (34.175.239.64). Per no tocar el domini del Moodle bo, la prova va fer servir el domini `34-175-239-64.sslip.io`: el servei sslip.io resol aquest nom a la IP que porta escrita, i Let's Encrypt hi emet certificats igual que a DuckDNS.
 
----
+A la VM nova, sense instal·lar res abans (no hi havia ni `/var/www`), vaig seguir només els passos de l'apartat 2.2:
+
+```bash
+sudo apt-get install -y git
+git clone https://github.com/sergisunyol-web/ra7-01-moodle-gcp ~/ra7
+cd ~/ra7/scripts
+cp .env.example .env      # i hi canvio DOMINI=34-175-239-64.sslip.io i les contrasenyes
+chmod +x *.sh
+sudo ./install_lamp.sh
+sudo ./deploy_moodle.sh
+sudo ./setup_letsencrypt_https.sh
+```
+
+| Script | Resultat | Temps |
+|---|---|---|
+| `install_lamp.sh` | exit 0 | 80 s |
+| `deploy_moodle.sh` | exit 0 | 313 s |
+| `setup_letsencrypt_https.sh` | exit 0 | 76 s |
+
+En uns 8 minuts, sense cap pas manual, el Moodle responia per HTTPS: `http://` redirigia amb un 301 cap a `https://`, el certificat era de Let's Encrypt (vàlid fins al 20/03/2027), i el servidor tenia PHP 8.3.6, MariaDB 11.4.14 i el cron de `www-data`.
+
+**Error trobat gràcies a la prova.** `sudo -u www-data php admin/cli/checks.php` donava un error a *Router configuration*: una adreça encaminada acabada en `.php` (`/lib/exampleshimroute2.php`) tornava un 404 en lloc del 302 que espera Moodle. El servidor bo tenia el mateix error, però la pàgina Entorn no el mostra. La causa és que, amb `mod_php`, un fitxer `.php` que no existeix el respon PHP amb un 404 abans que hi arribi el `FallbackResource`. Ho he corregit a `conf/moodle.conf` amb `mod_rewrite` (qualsevol adreça que no sigui un fitxer ni una carpeta va a `r.php`), i `deploy_moodle.sh` ara activa el mòdul amb `a2enmod rewrite`.
+
+En fer el canvi va aparèixer un segon problema: Certbot, si troba `RewriteEngine` al fitxer, no l'afegeix al `VirtualHost`, i la redirecció a HTTPS deixava de funcionar. Per això la plantilla també activa `RewriteEngine On` a nivell de `VirtualHost`. Vaig refer l'host virtual de la VM de prova des de la plantilla nova i tornar a executar `setup_letsencrypt_https.sh`: redirecció 301 a HTTPS, `exampleshimroute2.php` → 302, pàgina d'entrada 200 i `checks.php` → «All 'status' checks OK». El mateix canvi està aplicat al servidor bo.
+
+`[REVISA: la VM moodle-prova encara existeix; esborra-la (Compute Engine → VM instances → moodle-prova → Suprimir) quan l'hagis vist o n'hagis fet captura]`
 
 ## 3. Activitat 3. La personalització
 
@@ -543,6 +568,8 @@ gcloud compute disks list; gcloud compute snapshots list; gcloud compute address
 | Les cadenes noves `home` i `mycourses` no es veien | A Moodle 5.3 els enllaços *Home* i *My courses* estan desactivats per defecte (`enablemyhome = 0`, `enablemycourses = 0`) | Activar-los amb `cfg.php` (Aparença → Navegació) |
 | El nom del centre que havia triat era d'un institut real | «Institut Puig Ventós» existeix de debò, i l'enunciat demana un centre inventat | Canviar-ho tot a «Institut Turó Blau» (nom del lloc, tema `theme_turoblau`, peu, cadenes, README) i desinstal·lar `theme_puigventos` amb `uninstall_plugins.php` |
 | No es podia descomprimir el ZIP del connector | A la VM no hi havia `unzip` | Descomprimir-lo amb `python3 -m zipfile -e` (o instal·lar `unzip` amb `apt`) |
+| `checks.php` donava error a *Router configuration* (`/lib/exampleshimroute2.php` tornava 404) | Amb `mod_php`, un `.php` inexistent el respon PHP amb un 404 abans del `FallbackResource` | Regla de `mod_rewrite` a `conf/moodle.conf` que envia a `r.php` el que no és fitxer ni carpeta, i `a2enmod rewrite` a `deploy_moodle.sh` |
+| Després d'afegir `mod_rewrite`, `http://` ja no redirigia a HTTPS | Certbot no afegeix `RewriteEngine on` al `VirtualHost` si ja en troba un al fitxer (el del `<Directory>`) | `RewriteEngine On` també a nivell de `VirtualHost` a la plantilla |
 
 ## Valoració personal
 
