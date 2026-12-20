@@ -41,7 +41,7 @@ Les contrasenyes no es publiquen al repositori.
 │   └── configura_attendance.php  # la configuració del connector Attendance
 ├── theme
 │   └── turoblau/                 # el tema fill de Boost (theme_turoblau)
-└── captures/                     # les captures de pantalla del README
+└── captures/                     # les captures de pantalla
 ```
 
 ---
@@ -97,14 +97,6 @@ gcloud compute instances create moodle-sergi \
 
 Amb `gcloud`, la clau SSH s'afegeix a part, des de VM instances → moodle-sergi → Edit → Security → Manage access → Add manually generated SSH keys.
 
-![Creació de la màquina virtual](captures/01-gcp-crear-vm.png)
-
-*Pantalla «Create an instance» amb `moodle-sergi`: `e2-small` a `europe-southwest1-b`, Ubuntu 24.04 LTS i disc balancejat de 20 GB.*
-
-![Màquina virtual en execució](captures/02-gcp-vm-en-execucio.png)
-
-*Compute Engine → VM instances: `moodle-sergi` en execució (marca verda) amb la IP externa 34.175.231.215.*
-
 ### 1.4 Regles de tallafoc de la VPC
 
 En marcar Allow HTTP/HTTPS traffic, Google Cloud crea les regles `default-allow-http` i `default-allow-https` i posa les etiquetes de xarxa `http-server` i `https-server` a la VM. La xarxa `default` ja porta la regla `default-allow-ssh`, que obre el port 22 a tot Internet (`0.0.0.0/0`). A VPC network → Firewall → default-allow-ssh → Edit he canviat Source IPv4 ranges per la meva IP pública (`185.38.131.52/32`).
@@ -125,21 +117,9 @@ gcloud compute firewall-rules create default-allow-http --network=default --allo
 gcloud compute firewall-rules create default-allow-https --network=default --allow=tcp:443 --source-ranges=0.0.0.0/0 --target-tags=https-server
 ```
 
-![Regles de tallafoc de la VPC](captures/03-gcp-tallafoc.png)
-
-*VPC network → Firewall → `default-allow-ssh`: el port 22 només s'admet des de l'origen `185.38.131.52/32`.*
-
-![IP externa estàtica assignada a la VM](captures/04-gcp-ip-estatica.png)
-
-*VPC network → IP addresses: `moodle-ip` (34.175.231.215), de tipus «Static», a `europe-southwest1` i en ús per la VM `moodle-sergi`.*
-
 ### 1.5 Subdomini a DuckDNS
 
 A https://www.duckdns.org/ he entrat amb el compte de Google, he creat el subdomini `moodle-sergi` i al camp *current ip* hi he posat la IP externa estàtica 34.175.231.215.
-
-![Subdomini a DuckDNS](captures/05-duckdns.png)
-
-*El subdomini `moodle-sergi.duckdns.org` apunta a 34.175.231.215 (el token i el correu estan tapats).*
 
 Ho he comprovat des de l'ordinador:
 
@@ -278,14 +258,6 @@ Mutex ssl-cache: using_defaults
 
 La primera vegada que entro com a administrador, Moodle proposa registrar el lloc a moodle.org. Ho he saltat, perquè enviaria dades del lloc a Moodle HQ i per a la pràctica no cal.
 
-![Moodle per HTTPS amb el cadenat](captures/06-https-cadenat.png)
-
-*El tauler (Dashboard) del Moodle a `https://moodle-sergi.duckdns.org`, amb el cadenat de connexió segura a la barra d'adreces.*
-
-![Pàgina Entorn sense errors](captures/07-entorn-sense-errors.png)
-
-*Administració del lloc → Servidor → Entorn: Moodle 5.3.2+ i totes les comprovacions en «OK», també la de Composer després d'afegir `composer install` a `deploy_moodle.sh`.*
-
 ### 2.4 Prova des de zero
 
 Per comprovar que els scripts no necessiten cap pas manual, el 20/12/2026 vaig crear una segona VM nova, `moodle-prova`, amb les mateixes opcions que `moodle-sergi` (Compute Engine → *Crear una similar*: `europe-southwest1-b`, `e2-small`, Ubuntu 24.04 LTS, disc de 20 GB i la mateixa clau SSH), però amb una IP externa efímera (34.175.239.64). Per no tocar el domini del Moodle bo, la prova va fer servir el domini `34-175-239-64.sslip.io`. El servei sslip.io resol aquest nom a la IP que porta escrita, i Let's Encrypt hi emet certificats igual que a DuckDNS.
@@ -400,18 +372,6 @@ El tema amb el nom antic (`theme_puigventos`) ja estava instal·lat, i el vaig d
 sudo -u www-data php /var/www/moodle/admin/cli/uninstall_plugins.php --plugins=theme_puigventos --run
 ```
 
-![Selecció del tema Turó Blau](captures/08-tema-seleccio.png)
-
-*Administració del lloc → Aparença → Temes, amb Turó Blau com a tema actual.*
-
-![Pàgina d'inici de sessió amb el tema](captures/09-tema-login.png)
-
-*Pàgina d'inici de sessió amb el logo, la franja blava i el botó en forma de píndola.*
-
-![Peu de pàgina del centre](captures/10-tema-peu-pagina.png)
-
-*Peu de pàgina sobreescrit amb el nom i l'adreça de l'Institut Turó Blau sobre fons blau amb vora groga.*
-
 ### 3.3 Connector: Attendance (`mod_attendance`)
 
 L'he triat perquè passar llista és una feina diària de qualsevol professor d'institut i Moodle no la porta de sèrie. Attendance permet crear sessions (una per classe), marcar cada alumne com a present, amb retard, excusat o absent, veure'n el percentatge d'assistència i treure'n informes. L'alumne veu la seva pròpia assistència. És un dels connectors més utilitzats del directori, el manté Dan Marsden (Catalyst IT) i té el codi a GitHub (https://github.com/danmarsden/moodle-mod_attendance). He instal·lat la versió `2026111201`, que requereix Moodle `2026081800` (5.3).
@@ -466,27 +426,7 @@ Als estats (els per defecte i els de l'activitat), els noms en anglès P, A, L, 
 
 A l'activitat «Assistència», la nota màxima passa de 100 a 10, que és l'escala de notes habitual. L'avís d'absències, que no existia, salta quan l'alumne queda per sota del 80 % després de 4 sessions i arriba a l'alumne i també a `profe1`, perquè el professor sàpiga qui falta. A la sessió que ja hi havia, l'script n'afegeix 10 de setmanals, els dilluns de 9 a 11 h, de l'11/01/2027 al 15/03/2027, amb automarcatge i esdeveniment al calendari, que cobreixen el calendari del trimestre.
 
-Per provar l'automarcatge he fet servir `--sessio-ara`, amb el qual l'script crea també una sessió que comença en aquell moment. Com a `alumne1`, dins dels primers 15 minuts, *Submit attendance* només deixa triar *Present* o *Retard* (captura 21). En desar-ho, el registre queda com a *Present*, 2/2, amb l'observació *Self-recorded* (captura 22). La nota de l'activitat al llibre de qualificacions és 10/10.
-
-![Connector instal·lat](captures/11-connector-installat.png)
-
-*Administració del lloc → Connectors → Visió general dels connectors, apartat «Additional plugins»: `mod_attendance` instal·lat, versió 2026111201.*
-
-![Passar llista com a professor](captures/12-connector-professor.png)
-
-*Informe de l'activitat «Assistència» vist per `profe1`: Anna Alumna marcada com a present a la sessió del 20/12/2026 (2/2, 100 %).*
-
-![Assistència vista per l'alumne](captures/13-connector-alumne.png)
-
-*`alumne1` veu la seva assistència al Curs de prova: Present, 2/2, 100 %.*
-
-![Automarcatge de l'alumne](captures/21-attendance-automarcatge.png)
-
-*`alumne1` marca la seva assistència a la sessió de prova: només hi surten *Present* i *Retard*, els estats que l'alumne pot triar en aquell moment.*
-
-![Assistència registrada per l'alumne](captures/22-attendance-registrada.png)
-
-*Després de desar: «Your attendance in this session has been recorded», *Present* 2/2 i l'observació *Self-recorded*.*
+Per provar l'automarcatge he fet servir `--sessio-ara`, amb el qual l'script crea també una sessió que comença en aquell moment. Com a `alumne1`, dins dels primers 15 minuts, *Submit attendance* només deixa triar *Present* o *Retard*. En desar-ho, el registre queda com a *Present*, 2/2, amb l'observació *Self-recorded*. La nota de l'activitat al llibre de qualificacions és 10/10.
 
 ### 3.4 Textos: personalització de l'idioma
 
@@ -505,27 +445,19 @@ sudo -u www-data php /var/www/moodle/admin/cli/cfg.php --name=enablemyhome --set
 sudo -u www-data php /var/www/moodle/admin/cli/cfg.php --name=enablemycourses --set=1
 ```
 
-![Personalització de l'idioma](captures/14-idioma-personalitzacio.png)
-
-*Editor de la personalització de l'idioma (`en`, component `core`) amb les cadenes `home`, `mycourses` i `loginwelcomeback` modificades.*
-
-![Cadenes canviades a la interfície](captures/15-idioma-resultat.png)
-
-*La pàgina «My Turó Blau courses» i la navegació superior amb «Turó Blau campus» i «My Turó Blau courses».*
-
 ### 3.5 Resum de les personalitzacions
 
 Aquest és el resum de cada personalització, per què l'he fet, on és i com he comprovat que funciona:
 
 - Nom del lloc, perquè el campus porti el nom del centre. Es defineix al `.env` (`NOM_COMPLET="Campus virtual Institut Turó Blau"`, `NOM_CURT="TuroBlau"`) i passa a `install.php --fullname --shortname`. El nom surt a la pestanya del navegador i a la pàgina d'inici.
-- Tema fill `theme_turoblau`, per tenir l'aparença del centre sense tocar Boost. És a `public/theme/turoblau/` i s'activa amb `cfg.php --name=theme --set=turoblau` (Aparença → Temes). El tema està actiu a totes les pàgines (captura 08).
+- Tema fill `theme_turoblau`, per tenir l'aparença del centre sense tocar Boost. És a `public/theme/turoblau/` i s'activa amb `cfg.php --name=theme --set=turoblau` (Aparença → Temes). El tema està actiu a totes les pàgines.
 - Colors del centre (blau i groc), per a la identitat visual. Són a `lib.php` (`theme_turoblau_get_pre_scss`). Els botons, els enllaços i la barra de navegació surten en blau i groc.
-- Logo, també per a la identitat visual. He desat `pix/logo.png` als paràmetres `logo` i `logocompact` (Aparença → Logos) amb la File API. El logo surt a la pàgina d'inici de sessió i a la barra superior (captura 09).
-- 4 regles SCSS amb l'estil propi del centre, a `scss/turoblau.scss`. Es veuen a la línia groga de la barra, els botons en forma de píndola, el peu blau i la franja del login (captures 09 i 10).
-- Peu de pàgina amb el nom i l'adreça del centre, a `templates/theme_boost/footer.mustache` i `lang/*/theme_turoblau.php`. El peu surt a totes les pàgines (captura 10).
-- Connector Attendance, per passar llista a classe. És a `public/mod/attendance/` (branca `MOODLE_503_STABLE`, versió 2026111201), amb `upgrade.php`. L'he configurat amb `scripts/configura_attendance.php` (estats en català, avisos al 80 %, automarcatge, nota sobre 10 i 10 sessions). El professor passa llista, l'alumne la consulta i l'alumne es marca sol (captures 11, 12, 13, 21 i 22).
-- 3 cadenes d'idioma amb textos propis del campus, fetes a Idioma → Personalització de l'idioma (`en`) i desades a `moodledata/lang/en_local/moodle.php`. Els textos nous surten a la navegació (captura 15).
-- Enllaços *Home* i *My courses*, perquè es vegin a la navegació i, amb ells, les cadenes noves. Els he activat amb `cfg.php --name=enablemyhome --set=1` i `--name=enablemycourses --set=1` (Aparença → Navegació). Els dos enllaços surten a la barra superior (captura 15).
+- Logo, també per a la identitat visual. He desat `pix/logo.png` als paràmetres `logo` i `logocompact` (Aparença → Logos) amb la File API. El logo surt a la pàgina d'inici de sessió i a la barra superior.
+- 4 regles SCSS amb l'estil propi del centre, a `scss/turoblau.scss`. Es veuen a la línia groga de la barra, els botons en forma de píndola, el peu blau i la franja del login.
+- Peu de pàgina amb el nom i l'adreça del centre, a `templates/theme_boost/footer.mustache` i `lang/*/theme_turoblau.php`. El peu surt a totes les pàgines.
+- Connector Attendance, per passar llista a classe. És a `public/mod/attendance/` (branca `MOODLE_503_STABLE`, versió 2026111201), amb `upgrade.php`. L'he configurat amb `scripts/configura_attendance.php` (estats en català, avisos al 80 %, automarcatge, nota sobre 10 i 10 sessions). El professor passa llista, l'alumne la consulta i l'alumne es marca sol.
+- 3 cadenes d'idioma amb textos propis del campus, fetes a Idioma → Personalització de l'idioma (`en`) i desades a `moodledata/lang/en_local/moodle.php`. Els textos nous surten a la navegació.
+- Enllaços *Home* i *My courses*, perquè es vegin a la navegació i, amb ells, les cadenes noves. Els he activat amb `cfg.php --name=enablemyhome --set=1` i `--name=enablemycourses --set=1` (Aparença → Navegació). Els dos enllaços surten a la barra superior.
 
 ### 3.6 Verificació
 
@@ -533,23 +465,11 @@ Les comprovacions del professor les he fet entrant com a `profe1` amb l'opció E
 
 Amb tots dos usuaris el tema, els colors i el logo es veuen bé, el peu de pàgina del centre també, i les cadenes d'idioma surten personalitzades. A Attendance, `profe1` crea la sessió i passa llista sense problemes. `alumne1` veu la seva assistència (Present, 2/2, 100 %) i es pot marcar ell mateix a la sessió de prova (*Self-recorded*). Totes aquestes proves han donat OK.
 
-![Tema vist pel professor](captures/16-verificacio-professor.png)
-
-*El Curs de prova vist per `profe1` (Pere Professor), amb el tema i el logo del centre.*
-
-![Tema vist per l'alumne](captures/17-verificacio-alumne.png)
-
-*El Curs de prova vist per `alumne1` (Anna Alumna), amb el mateix tema i les cadenes personalitzades.*
-
 Després he buidat la memòria cau i ho he tornat a comprovar tot:
 
 ```bash
 sudo -u www-data php /var/www/moodle/admin/cli/purge_caches.php
 ```
-
-![Canvis després de buidar la memòria cau](captures/18-verificacio-despres-cau.png)
-
-*La pàgina «My Turó Blau courses» com a `alumne1` després de `purge_caches.php`. El tema, el peu de pàgina i les cadenes es mantenen.*
 
 ---
 
