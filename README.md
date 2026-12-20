@@ -39,9 +39,8 @@ Les contrasenyes no es publiquen al repositori.
 │   ├── setup_letsencrypt_https.sh
 │   ├── deploy_moodle.sh
 │   └── configura_attendance.php  # la configuració del connector Attendance
-├── theme
-│   └── turoblau/                 # el tema fill de Boost (theme_turoblau)
-└── captures/                     # les captures de pantalla
+└── theme
+    └── turoblau/                 # el tema fill de Boost (theme_turoblau)
 ```
 
 ---
@@ -530,5 +529,5 @@ Hores per activitat:
 - Activitat 2. El desplegament automatitzat (inclou la prova des de zero): 3,5 h
 - Activitat 3. La personalització: 3 h
 - Activitat 4. Neteja: 0,5 h
-- Documentació (README i captures): 2 h
+- Documentació: 2 h
 - Total: 12 h
