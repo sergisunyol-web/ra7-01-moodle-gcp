@@ -42,7 +42,8 @@ L'administrador no es publica: la seva contrasenya és al `.env`, que no es puja
 │   ├── .env.example              # les variables, amb valors d'exemple
 │   ├── install_lamp.sh
 │   ├── setup_letsencrypt_https.sh
-│   └── deploy_moodle.sh
+│   ├── deploy_moodle.sh
+│   └── configura_attendance.php  # la configuració del connector Attendance
 ├── theme
 │   └── turoblau/                 # el tema fill de Boost (theme_turoblau)
 └── captures/                     # les captures de pantalla del README
@@ -435,12 +436,43 @@ L'alternativa des del web és descarregar el ZIP de https://moodle.org/plugins/m
 
 **Usuaris i curs de prova:** he creat el curs **Curs de prova** (nom curt `PROVA`) i els usuaris `profe1` («Pere Professor») i `alumne1` («Anna Alumna»), amb correus `@turoblau.example`, amb un petit script PHP de línia d'ordres (`user_create_user`, `create_course` i inscripció manual): `profe1` com a professor amb permís d'edició (*editingteacher*) i `alumne1` com a alumne (*student*).
 
-**Ús al curs de prova:** la configuració del connector s'ha deixat per defecte. `[REVISA: l'enunciat demana «configura'l»; si canvies algun paràmetre del connector o de l'activitat, explica-ho aquí]`
+**Primer ús al curs de prova (amb la configuració per defecte):**
 
 1. Com a `profe1`: s'afegeix l'activitat *Attendance* «Assistència» a la secció 1 del Curs de prova.
-2. S'hi crea una sessió el 20/12/2026 («Regular class session»).
+2. S'hi crea una sessió el 20/12/2026 («Regular class session»; després l'script de configuració l'ha posada de 9 a 11 h i l'ha anomenada «Sessió inicial de prova»).
 3. Es passa llista: Anna Alumna, *Present* (P, 2/2, 100 %).
 4. Com a `alumne1`: s'obre l'activitat i es veu la pròpia assistència: *Present*, 2/2, 100 %.
+
+**Configuració del connector.** Per adaptar-lo a un institut català he escrit l'script [`scripts/configura_attendance.php`](scripts/configura_attendance.php), que es pot tornar a executar sense duplicar res:
+
+```bash
+# www-data no pot llegir la carpeta personal: es copia a /tmp
+sudo cp scripts/configura_attendance.php /tmp/
+sudo -u www-data php /tmp/configura_attendance.php --curs=PROVA --professor=profe1
+```
+
+Abans he canviat el fus horari del lloc, que era `Europe/London`, a `Europe/Madrid`, perquè les hores de les sessions siguin les de Vic:
+
+```bash
+sudo -u www-data php /var/www/moodle/admin/cli/cfg.php --name=timezone --set=Europe/Madrid
+```
+
+| On | Paràmetre | Abans | Ara | Per què |
+|---|---|---|---|---|
+| Lloc (Connectors → Attendance) | Avisos d'absències (`enablewarnings`) | No | Sí | Avisar l'alumne quan falta massa |
+| Lloc | Percentatge / sessions mínimes (`warningpercent`, `warnafter`) | 70 % / 5 | 80 % / 4 | Norma del centre (inventada per a la pràctica): cal un 80 % d'assistència per mantenir l'avaluació contínua |
+| Lloc | Assumpte i text del correu d'avís | En anglès | En català | L'alumnat és d'aquí |
+| Lloc | L'alumnat pot marcar la seva assistència a les sessions noves (`studentscanmark_default`) | No | Sí | El professor no ha de passar llista d'un en un |
+| Lloc | Marcatge automàtic per defecte (`automark_default`) | Desactivat | En tancar la sessió | Qui no s'ha marcat queda com a absent |
+| Lloc | Impedir compartir IP (`preventsharedip`) | No | No (es manté) | A l'institut tots els alumnes surten a Internet per la mateixa IP pública |
+| Estats (per defecte i de l'activitat) | P, A, L, E en anglès | Present, Absent, Late, Excused | **P** Present (2 punts), **R** Retard (1), **J** Justificada (1), **A** Absent (0) | Noms en català |
+| Estats | Quan els pot triar l'alumne | Tota la sessió | *Present*: primers 15 min; *Retard*: fins a 60 min; *Justificada* i *Absent*: mai | Qui arriba tard no es pot posar «Present», i la falta justificada la posa el professor |
+| Estats | Estat automàtic si l'alumne no es marca | Cap | *Absent* | Ho fa el marcatge automàtic en tancar la sessió |
+| Activitat «Assistència» | Nota màxima | 100 | 10 | L'escala de notes habitual |
+| Activitat | Avís d'absències | Cap | Per sota del 80 % després de 4 sessions, a l'alumne i també a `profe1` | El professor s'assabenta de qui falta |
+| Activitat | Sessions | 1 | +10 sessions setmanals, dilluns de 9 a 11 h, de l'11/01/2027 al 15/03/2027, amb automarcatge i esdeveniment al calendari | El calendari del trimestre |
+
+**Prova de l'automarcatge:** amb `--sessio-ara`, l'script crea també una sessió que comença en aquell moment. Com a `alumne1`, dins dels primers 15 minuts, *Submit attendance* només deixa triar *Present* o *Retard* (captura 21). En desar-ho, el registre queda com a *Present*, 2/2, amb l'observació *Self-recorded* (captura 22). La nota de l'activitat al llibre de qualificacions és 10/10.
 
 ![Connector instal·lat](captures/11-connector-installat.png)
 
@@ -453,6 +485,14 @@ L'alternativa des del web és descarregar el ZIP de https://moodle.org/plugins/m
 ![Assistència vista per l'alumne](captures/13-connector-alumne.png)
 
 *`alumne1` veu la seva assistència al Curs de prova: Present, 2/2, 100 %.*
+
+![Automarcatge de l'alumne](captures/21-attendance-automarcatge.png)
+
+*`alumne1` marca la seva assistència a la sessió de prova: només hi surten *Present* i *Retard*, els estats que l'alumne pot triar en aquell moment.*
+
+![Assistència registrada per l'alumne](captures/22-attendance-registrada.png)
+
+*Després de desar: «Your attendance in this session has been recorded», *Present* 2/2 i l'observació *Self-recorded*.*
 
 ### 3.4 Textos: personalització de l'idioma
 
@@ -491,7 +531,7 @@ sudo -u www-data php /var/www/moodle/admin/cli/cfg.php --name=enablemycourses --
 | Logo | Identitat visual | `pix/logo.png` desat als paràmetres `logo` i `logocompact` (Aparença → Logos) amb la File API | Logo a la pàgina d'inici de sessió i a la barra superior (captura 09) |
 | 4 regles SCSS | Estil propi del centre | `scss/turoblau.scss` | Línia groga a la barra, botons píndola, peu blau, franja al login (captures 09 i 10) |
 | Peu de pàgina | Mostrar el nom i l'adreça del centre | `templates/theme_boost/footer.mustache`, `lang/*/theme_turoblau.php` | El peu surt a totes les pàgines (captura 10) |
-| Connector Attendance | Passar llista a classe | `public/mod/attendance/` (branca `MOODLE_503_STABLE`, versió 2026111201); `upgrade.php` | El professor passa llista i l'alumne la consulta (captures 11, 12 i 13) |
+| Connector Attendance | Passar llista a classe | `public/mod/attendance/` (branca `MOODLE_503_STABLE`, versió 2026111201); `upgrade.php` | El professor passa llista i l'alumne la consulta; configurat amb `scripts/configura_attendance.php` (estats en català, avisos al 80 %, automarcatge, nota sobre 10, 10 sessions) i l'alumne es marca sol (captures 11, 12, 13, 21 i 22) |
 | 3 cadenes d'idioma | Textos propis del campus | Idioma → Personalització de l'idioma (`en`) → `moodledata/lang/en_local/moodle.php` | Textos nous a la navegació (captura 15) |
 | Enllaços *Home* i *My courses* | Que es vegin a la navegació (i, amb ells, les cadenes noves) | `cfg.php --name=enablemyhome --set=1` i `--name=enablemycourses --set=1` (Aparença → Navegació) | Els dos enllaços surten a la barra superior (captura 15) |
 
@@ -503,7 +543,7 @@ Les comprovacions del professor s'han fet entrant com a `profe1` amb l'opció **
 |---|---|---|
 | Tema, colors i logo | OK | OK |
 | Peu de pàgina del centre | OK | OK |
-| Attendance | Crea la sessió i passa llista: OK | Veu la seva assistència (Present, 2/2, 100 %): OK |
+| Attendance | Crea la sessió i passa llista: OK | Veu la seva assistència (Present, 2/2, 100 %): OK; es marca sol a la sessió de prova (*Self-recorded*): OK |
 | Cadenes d'idioma | OK | OK |
 
 ![Tema vist pel professor](captures/16-verificacio-professor.png)
