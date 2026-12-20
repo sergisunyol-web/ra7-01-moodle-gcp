@@ -1,0 +1,34 @@
+// Regles pròpies del tema Turó Blau.
+// $primary (#1E5AA8) i $turoblau-accent (#F2A900) es defineixen a lib.php (theme_turoblau_get_pre_scss).
+
+// 1. Barra de navegació superior: línia inferior amb el color d'accent del centre.
+.navbar.fixed-top {
+    border-bottom-color: $turoblau-accent;
+    box-shadow: 0 3px 0 $turoblau-accent;
+}
+
+// 2. Botons principals: forma de píndola i text en negreta.
+.btn-primary {
+    border-radius: 2rem;
+    font-weight: 600;
+}
+
+// 3. Bloc del centre al peu de pàgina (templates/theme_boost/footer.mustache).
+.turoblau-footer {
+    background-color: $primary;
+    color: $white;
+    text-align: center;
+    padding: 1rem;
+    border-top: 4px solid $turoblau-accent;
+
+    .turoblau-footer-school {
+        font-weight: 700;
+        font-size: 1.1rem;
+    }
+}
+
+// 4. Pàgina d'inici de sessió: franja superior amb el color del centre.
+.pagelayout-login .login-container {
+    border-top: 6px solid $primary;
+    padding-top: 1rem;
+}

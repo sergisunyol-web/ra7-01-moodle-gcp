@@ -1,0 +1,567 @@
+# RA7-01 Implantació i personalització de Moodle al núvol (Google Cloud)
+
+- **Mòdul:** M09 Implantació d'aplicacions web
+- **Cicle:** ASIX (Administració de Sistemes Informàtics en Xarxa)
+- **Alumne:** Sergi `[OMPLE: cognoms]`
+- **Data:** 20/12/2026
+
+> **Desplegat a Google Cloud en lloc d'AWS** (amb el vistiplau de la professora `[REVISA]`), al projecte «My First Project» amb la prova gratuïta de Google Cloud. Els scripts i el tema no depenen del proveïdor. Equivalències:
+>
+> | AWS | Google Cloud |
+> |---|---|
+> | EC2 | Compute Engine |
+> | AMI | Imatge (Ubuntu 24.04 LTS de Canonical) |
+> | `t3.small` | `e2-small` |
+> | EBS (gp3) | Disc persistent (balancejat) |
+> | Grup de seguretat | Regles de tallafoc de la VPC |
+> | IP elàstica | IP externa estàtica |
+> | Parell de claus (`.pem`) | Clau SSH afegida a la VM |
+
+> Les marques `[OMPLE: ...]` i `[REVISA: ...]` indiquen dades que encara s'han d'escriure o revisar. Abans de lliurar, cerca `[` al document i comprova que no en queda cap.
+
+## Accés al Moodle
+
+- **Adreça:** https://moodle-sergi.duckdns.org
+- **Centre:** Institut Turó Blau (inventat), passeig del Turó, 3 · 08500 Vic
+
+| Rol | Nom | Usuari | Contrasenya |
+|---|---|---|---|
+| Professor (curs «Curs de prova») | Pere Professor | `profe1` | `` |
+| Alumne (curs «Curs de prova») | Anna Alumna | `alumne1` | `` |
+
+L'administrador no es publica: la seva contrasenya és al `.env`, que no es puja al repositori.
+
+## Contingut del repositori
+
+```
+.
+├── README.md
+├── conf
+│   └── moodle.conf               # l'host virtual d'Apache (port 80)
+├── scripts
+│   ├── .env.example              # les variables, amb valors d'exemple
+│   ├── install_lamp.sh
+│   ├── setup_letsencrypt_https.sh
+│   └── deploy_moodle.sh
+├── theme
+│   └── turoblau/                 # el tema fill de Boost (theme_turoblau)
+└── captures/                     # les captures de pantalla del README
+```
+
+---
+
+## 1. Activitat 1. El servidor
+
+La consola de Google Cloud (https://console.cloud.google.com) és en anglès, per això els noms dels menús i dels botons surten en anglès. Sota cada pas hi ha l'ordre `gcloud` equivalent (opcional; es pot executar des de Cloud Shell).
+
+### 1.1 Clau SSH
+
+A AWS el parell de claus el genera la consola (`.pem`); aquí el genero jo a l'ordinador i en pujo la part pública a la màquina virtual (VM).
+
+```powershell
+cd ~/.ssh
+ssh-keygen -t ed25519 -f moodle-sergi -C sergi
+```
+
+Es creen `~/.ssh/moodle-sergi` (clau privada) i `~/.ssh/moodle-sergi.pub` (clau pública), de tipus ed25519. El comentari (`sergi`) és el nom d'usuari que Google Cloud crea a la VM. Les dues es guarden fora del repositori (i, per si de cas, són al `.gitignore`). A Windows, cal treure els permisos als altres usuaris de la clau privada perquè `ssh` l'accepti:
+
+```powershell
+icacls moodle-sergi /inheritance:r
+icacls moodle-sergi /grant:r "$($env:USERNAME):(R)"
+```
+
+### 1.2 IP externa estàtica
+
+**VPC network → IP addresses → Reserve external static IP address**:
+
+| Opció | Valor |
+|---|---|
+| Name | `moodle-ip` |
+| Network Service Tier | Premium |
+| IP version | IPv4 |
+| Type | Regional, `europe-southwest1` (Madrid) |
+| Attached to | None (s'assigna en crear la VM, a l'1.3) |
+
+La IP reservada és **34.175.231.215**. Així la IP pública no canvia quan s'atura i s'engega la VM.
+
+```bash
+gcloud compute addresses create moodle-ip --region=europe-southwest1 --network-tier=PREMIUM
+```
+
+### 1.3 Màquina virtual a Compute Engine
+
+**Compute Engine → VM instances → Create instance**, amb aquestes opcions:
+
+| Apartat | Opció | Valor |
+|---|---|---|
+| Machine configuration | Name | `moodle-sergi` |
+| | Region / Zone | `europe-southwest1` (Madrid) / `europe-southwest1-b` |
+| | Machine type | sèrie E2, `e2-small` (2 vCPU compartides, 2 GB de RAM) |
+| OS and storage | Change → Operating system / Version | Ubuntu / Ubuntu 24.04.5 LTS (x86/64) |
+| | Boot disk type / Size (GB) | Balanced persistent disk / 20 |
+| Networking | Firewall | ✔ Allow HTTP traffic, ✔ Allow HTTPS traffic |
+| | Network interfaces → External IPv4 address | `moodle-ip` (la de l'1.2) |
+| Security | Manage access | ✘ Control VM access through IAM permissions (OS Login desactivat); **Add manually generated SSH keys → Add item**: el contingut de `moodle-sergi.pub` |
+
+```bash
+gcloud compute instances create moodle-sergi \
+    --zone=europe-southwest1-b \
+    --machine-type=e2-small \
+    --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
+    --boot-disk-size=20GB --boot-disk-type=pd-balanced \
+    --tags=http-server,https-server \
+    --address=moodle-ip
+```
+
+(Amb `gcloud`, la clau SSH s'afegeix a part: **VM instances → moodle-sergi → Edit → Security → Manage access → Add manually generated SSH keys**.)
+
+![Creació de la màquina virtual](captures/01-gcp-crear-vm.png)
+
+*Pantalla «Create an instance» amb `moodle-sergi`: `e2-small` a `europe-southwest1-b`, Ubuntu 24.04 LTS i disc balancejat de 20 GB.*
+
+![Màquina virtual en execució](captures/02-gcp-vm-en-execucio.png)
+
+*Compute Engine → VM instances: `moodle-sergi` en execució (marca verda) amb la IP externa 34.175.231.215.*
+
+### 1.4 Regles de tallafoc de la VPC
+
+En marcar **Allow HTTP/HTTPS traffic**, Google Cloud crea les regles `default-allow-http` i `default-allow-https` i posa les etiquetes de xarxa `http-server` i `https-server` a la VM. La xarxa `default` ja porta la regla `default-allow-ssh`, que obre el port 22 a tot Internet (`0.0.0.0/0`): a **VPC network → Firewall → default-allow-ssh → Edit**, he canviat **Source IPv4 ranges** per la meva IP pública (`185.38.131.52/32`).
+
+| Regla | Port | Origen | Per a què |
+|---|---|---|---|
+| `default-allow-ssh` | tcp:22 | `185.38.131.52/32` (la meva IP) | administrar el servidor |
+| `default-allow-http` | tcp:80 | 0.0.0.0/0 (VM amb l'etiqueta `http-server`) | validació de Let's Encrypt i redirecció a HTTPS |
+| `default-allow-https` | tcp:443 | 0.0.0.0/0 (VM amb l'etiqueta `https-server`) | accés al Moodle |
+
+La xarxa `default` també porta la regla `default-allow-rdp` (tcp:3389 obert a 0.0.0.0/0), que encara hi és. En una VM Linux no cal (RDP és l'escriptori remot de Windows), així que es pot esborrar. `[REVISA: esborra-la o explica per què la deixes]`
+
+```bash
+gcloud compute firewall-rules update default-allow-ssh --source-ranges=185.38.131.52/32
+gcloud compute firewall-rules delete default-allow-rdp      # opcional, no cal en Linux
+# Només si la VM s'ha creat amb gcloud (la consola crea aquestes dues regles sola):
+gcloud compute firewall-rules create default-allow-http --network=default --allow=tcp:80 --source-ranges=0.0.0.0/0 --target-tags=http-server
+gcloud compute firewall-rules create default-allow-https --network=default --allow=tcp:443 --source-ranges=0.0.0.0/0 --target-tags=https-server
+```
+
+![Regles de tallafoc de la VPC](captures/03-gcp-tallafoc.png)
+
+*VPC network → Firewall → `default-allow-ssh`: el port 22 només s'admet des de l'origen `185.38.131.52/32`.*
+
+![IP externa estàtica assignada a la VM](captures/04-gcp-ip-estatica.png)
+
+*VPC network → IP addresses: `moodle-ip` (34.175.231.215), de tipus «Static», a `europe-southwest1` i en ús per la VM `moodle-sergi`.*
+
+### 1.5 Subdomini a DuckDNS
+
+A https://www.duckdns.org/ (inici de sessió amb el compte de Google), he creat el subdomini `moodle-sergi` i, al camp *current ip*, hi he posat la IP externa estàtica 34.175.231.215.
+
+![Subdomini a DuckDNS](captures/05-duckdns.png)
+
+*El subdomini `moodle-sergi.duckdns.org` apuntant a 34.175.231.215 (el token i el correu estan tapats).*
+
+Comprovació des de l'ordinador:
+
+```
+> nslookup moodle-sergi.duckdns.org
+Servidor:  dns.google
+Address:  8.8.8.8
+
+Respuesta no autoritativa:
+Nombre:  moodle-sergi.duckdns.org
+Address:  34.175.231.215
+```
+
+### 1.6 Connexió per SSH
+
+L'usuari és el del comentari de la clau (`sergi`), no `ubuntu`:
+
+```bash
+ssh -i ~/.ssh/moodle-sergi sergi@34.175.231.215
+```
+
+---
+
+## 2. Activitat 2. El desplegament automatitzat
+
+### 2.1 Els scripts
+
+| Script | Què fa |
+|---|---|
+| `install_lamp.sh` | Instal·la Apache, MariaDB 11.4 (del repositori oficial de MariaDB, perquè Moodle 5.3 demana com a mínim la 11.4 i Ubuntu 24.04 porta la 10.11) i PHP 8.3 amb les extensions que demana Moodle; posa `max_input_vars = 5000` al `php.ini` d'Apache i al de la CLI. |
+| `deploy_moodle.sh` | Descarrega la darrera versió de Moodle 5.3 (branca `stable503`) a `/var/www/moodle`, instal·la Composer (paquet `composer` d'Ubuntu) i executa `composer install --no-dev --classmap-authoritative` com a `www-data` (el `.tgz` no porta la carpeta `vendor/`), crea `/var/moodledata` (propietari `www-data`, permisos `0770`), crea la base de dades `utf8mb4` i l'usuari, instal·la l'host virtual `conf/moodle.conf` (DocumentRoot a `public/` i `FallbackResource /r.php`), instal·la Moodle amb `admin/cli/install.php` en mode no interactiu, afegeix `$CFG->routerconfigured = true;` al `config.php` i configura el cron de `www-data` cada minut. |
+| `setup_letsencrypt_https.sh` | Instal·la Certbot i demana el certificat de Let's Encrypt en mode no interactiu; Certbot crea l'host virtual del port 443 i redirigeix el port 80 cap a HTTPS. Acaba amb `certbot renew --dry-run --no-random-sleep-on-renew` per comprovar la renovació automàtica. |
+
+Tots tres comencen amb `#!/bin/bash` i `set -ex` (s'aturen al primer error i mostren cada ordre) i carreguen les dades que canvien del fitxer `.env` amb `source .env`. El `.env` és al `.gitignore`; al repositori només hi ha el `.env.example`:
+
+```bash
+DOMINI=moodle-sergi.duckdns.org
+CORREU_CERTBOT=sergi@example.com
+BD_NOM=moodle
+BD_USUARI=moodleuser
+BD_CONTRASENYA=CanviaAixo_BD_2026!
+ADMIN_USUARI=admin
+ADMIN_CONTRASENYA=CanviaAixo_Admin_2026!
+ADMIN_CORREU=sergi@example.com
+NOM_COMPLET="Campus virtual Institut Turó Blau"
+NOM_CURT="TuroBlau"
+```
+
+L'host virtual (`conf/moodle.conf`), on `deploy_moodle.sh` substitueix `${DOMINI}` amb `envsubst`:
+
+```apache
+<VirtualHost *:80>
+    ServerName ${DOMINI}
+    DocumentRoot /var/www/moodle/public
+
+    <Directory /var/www/moodle/public>
+        AllowOverride None
+        Require all granted
+        DirectoryIndex index.php
+        FallbackResource /r.php
+    </Directory>
+
+    ErrorLog ${APACHE_LOG_DIR}/moodle_error.log
+    CustomLog ${APACHE_LOG_DIR}/moodle_access.log combined
+</VirtualHost>
+```
+
+### 2.2 Execució pas a pas
+
+Des de l'ordinador, es copia el repositori a la VM (o es clona amb `git clone`):
+
+```bash
+scp -i ~/.ssh/moodle-sergi -r conf scripts theme sergi@34.175.231.215:~/ra7-01/
+```
+
+A la VM:
+
+```bash
+cd ~/ra7-01/scripts
+cp .env.example .env
+nano .env                      # canviar el domini, el correu i les contrasenyes
+chmod 600 .env
+chmod +x *.sh
+
+sudo ./install_lamp.sh
+sudo ./deploy_moodle.sh
+sudo ./setup_letsencrypt_https.sh
+```
+
+L'ordre importa: `deploy_moodle.sh` deixa l'host virtual del port 80, i Certbot el necessita per validar el domini i crear-ne la versió HTTPS. El `wwwroot` ja s'instal·la amb `https://`, de manera que, quan s'acaba el tercer script, el Moodle funciona per HTTPS.
+
+Els tres scripts s'han executat sense modificar, en aquest ordre, i tots han acabat amb codi de sortida 0, sense cap pas manual entremig. El resultat: PHP 8.3.6, MariaDB 11.4.14, Moodle 5.3.2+ (Build: 20261215) i un certificat de Let's Encrypt (emissor YE1) vàlid fins al 20/03/2027.
+
+Comprovacions a la VM:
+
+```bash
+php -v | head -1                         # PHP 8.3.x
+mariadb --version                        # 11.4.x
+php -i | grep max_input_vars             # max_input_vars => 5000
+sudo apache2ctl -S                       # moodle.conf (80) i moodle-le-ssl.conf (443)
+sudo crontab -u www-data -l              # * * * * * /usr/bin/php /var/www/moodle/admin/cli/cron.php > /dev/null
+sudo certbot certificates                # certificat vàlid per al domini
+```
+
+Sortida real al servidor (la llista de `apache2ctl -S` surt al final perquè l'ordre escriu per la sortida d'error, que es va barrejar amb la resta):
+
+```
+$ php -v | head -1
+PHP 8.3.6 (cli) (built: Nov 18 2026 23:42:07) (NTS)
+$ mariadb --version
+mariadb from 11.4.14-MariaDB, client 15.2 for debian-linux-gnu (x86_64) using  EditLine wrapper
+$ php -i | grep max_input_vars
+max_input_vars => 5000 => 5000
+$ sudo apache2ctl -S
+$ sudo crontab -u www-data -l
+* * * * * /usr/bin/php /var/www/moodle/admin/cli/cron.php > /dev/null
+$ sudo certbot certificates
+  Certificate Name: moodle-sergi.duckdns.org
+    Domains: moodle-sergi.duckdns.org
+    Expiry Date: 2027-03-20 14:47:06+00:00 (VALID: 89 days)
+VirtualHost configuration:
+*:443                  moodle-sergi.duckdns.org (/etc/apache2/sites-enabled/moodle-le-ssl.conf:2)
+*:80                   moodle-sergi.duckdns.org (/etc/apache2/sites-enabled/moodle.conf:6)
+ServerRoot: "/etc/apache2"
+Main DocumentRoot: "/var/www/html"
+Main ErrorLog: "/var/log/apache2/error.log"
+Mutex mpm-accept: using_defaults
+Mutex watchdog-callback: using_defaults
+Mutex rewrite-map: using_defaults
+Mutex ssl-stapling-refresh: using_defaults
+Mutex ssl-stapling: using_defaults
+Mutex ssl-cache: using_defaults
+```
+
+### 2.3 Resultat
+
+En entrar per primer cop com a administrador, Moodle proposa registrar el lloc a moodle.org. Ho he saltat, perquè enviaria dades del lloc a Moodle HQ i per a la pràctica no cal.
+
+![Moodle per HTTPS amb el cadenat](captures/06-https-cadenat.png)
+
+*El tauler (Dashboard) del Moodle a `https://moodle-sergi.duckdns.org`, amb el cadenat de connexió segura a la barra d'adreces.*
+
+![Pàgina Entorn sense errors](captures/07-entorn-sense-errors.png)
+
+*Administració del lloc → Servidor → Entorn: Moodle 5.3.2+ i totes les comprovacions en «OK» (també la de Composer, després d'afegir `composer install` a `deploy_moodle.sh`).*
+
+### 2.4 Prova des de zero
+
+`[REVISA: encara no s'ha fet]` Per comprovar que els scripts no necessiten cap pas manual, cal crear una segona VM nova amb les mateixes opcions, fer-hi apuntar el domini (o assignar-li la IP externa estàtica), executar-hi els tres scripts sense tocar res més i explicar-ne aquí el resultat. Després s'ha d'esborrar la VM de prova.
+
+---
+
+## 3. Activitat 3. La personalització
+
+### 3.1 Estructura de directoris
+
+A partir de Moodle 5.1, el codi separa el que és accessible des del web (`public/`) de la resta:
+
+```
+/var/www/moodle/            # codi de Moodle (no és accessible des del web)
+├── config.php              # configuració del lloc
+├── admin/cli/              # scripts de línia d'ordres
+├── vendor/                 # dependències de Composer
+└── public/                 # DocumentRoot d'Apache
+    ├── index.php, r.php
+    ├── theme/
+    │   ├── boost/
+    │   └── turoblau/       # el nostre tema fill
+    └── mod/attendance/     # el connector instal·lat
+/var/moodledata/            # dades del lloc (fora de la carpeta web)
+```
+
+| Element | Per a què serveix |
+|---|---|
+| `public/` | És l'única carpeta que serveix Apache (el `DocumentRoot`). Hi ha els fitxers PHP que es criden des del navegador (`index.php`, `r.php`…) i les carpetes dels connectors. Tot el que no és a `public/` no es pot demanar per URL. |
+| `config.php` | La configuració del lloc: base de dades (tipus, host, nom, usuari, contrasenya), `wwwroot` (l'URL) i `dataroot` (on és moodledata). El crea `install.php`. És a l'arrel del codi, fora de `public/`, perquè té la contrasenya de la base de dades. |
+| `moodledata` | Les dades que Moodle genera: fitxers que pugen els usuaris, memòria cau, sessions, fitxers temporals, idiomes personalitzats… És a `/var/moodledata`, fora de l'arbre web, i només `www-data` hi té accés (`0770`). |
+| `admin/cli` | Scripts de línia d'ordres per administrar el lloc sense navegador: `install.php` (instal·lació), `upgrade.php`, `cfg.php` (llegir i canviar paràmetres), `purge_caches.php` (buidar la memòria cau), `uninstall_plugins.php`, `cron.php` (tasques programades)… S'executen com a `www-data`. |
+| `public/theme` | Una carpeta per a cada tema (`boost`, `classic`, `turoblau`…). Un tema fill hereta d'un tema pare i només en canvia el que cal. |
+| Carpeta d'un connector | Cada connector té la seva carpeta a `public/`, segons el tipus: `mod/` (activitats), `blocks/`, `course/format/`, `theme/`… Dins hi ha almenys `version.php` (versió i nom del component, p. ex. `mod_attendance`) i `lang/en/` (cadenes d'idioma). Moodle detecta la carpeta nova i l'instal·la amb `admin/cli/upgrade.php` o a **Administració del lloc → Notificacions**. |
+
+**Què passaria si moodledata fos dins de `public/`?** Apache serviria els fitxers de moodledata directament, sense passar pels controls de Moodle. Qualsevol persona que endevinés la ruta podria descarregar fitxers d'altres usuaris (treballs, notes, fitxers privats), llegir sessions o fitxers de memòria cau i, en el pitjor cas, pujar-hi un fitxer `.php` i executar-lo al servidor. Per això Moodle no deixa instal·lar-se si el `dataroot` és accessible des del web, i els fitxers sempre s'han de servir per `pluginfile.php`, que comprova els permisos.
+
+### 3.2 Tema fill: `theme_turoblau`
+
+Tema fill de Boost (`$THEME->parents = ['boost']`) amb els colors de l'Institut Turó Blau: blau `#1E5AA8` (primari) i groc `#F2A900` (accent). El centre és inventat: el primer nom que vaig fer servir (Institut Puig Ventós) resultava ser el d'un institut real, i el vaig canviar.
+
+```
+theme/turoblau/
+├── config.php                       # tema fill de Boost, funcions SCSS
+├── version.php                      # theme_turoblau, requereix Moodle 5.3
+├── lib.php                          # colors (pre-SCSS) i SCSS principal
+├── classes/privacy/provider.php     # el tema no desa dades personals
+├── lang/en/theme_turoblau.php       # cadenes (nom del tema, peu de pàgina)
+├── lang/ca/theme_turoblau.php
+├── pix/logo.png                     # logo del centre («TB»)
+├── scss/turoblau.scss               # regles d'estil pròpies
+└── templates/theme_boost/footer.mustache   # peu de pàgina sobreescrit
+```
+
+- **Colors:** `theme_turoblau_get_pre_scss()` (a `lib.php`) defineix `$primary: #1E5AA8` i `$turoblau-accent: #F2A900` abans de compilar el SCSS de Boost; tots els components de Bootstrap que fan servir el color primari (enllaços, botons, barra de progrés…) agafen el blau del centre.
+- **Regles SCSS pròpies** (`scss/turoblau.scss`): 1) línia groga sota la barra de navegació; 2) botons principals en forma de píndola i en negreta; 3) bloc del centre al peu de pàgina, blau amb vora groga; 4) franja blava a la pàgina d'inici de sessió.
+- **Plantilla Mustache sobreescrita:** `templates/theme_boost/footer.mustache` és una còpia de `public/theme/boost/templates/footer.mustache` de Moodle 5.3 amb un bloc nou que mostra el nom i l'adreça del centre (cadenes `footerschool` i `footeraddress` del tema).
+- **Logo:** el paràmetre **Administració del lloc → Aparença → Logos** només accepta `.jpg` i `.png`, per això el logo és `pix/logo.png` («TB»). L'he desat com a *Logo* i *Logo compacte* (paràmetres `logo` i `logocompact` del component `core_admin`) amb un petit script PHP de línia d'ordres que fa servir la File API de Moodle; el resultat és el mateix que pujar-lo a mà a **Aparença → Logos**.
+
+Instal·lació del tema al servidor (el tema es fixa amb `cfg.php`, que equival a triar-lo a **Administració del lloc → Aparença → Temes**):
+
+```bash
+sudo cp -r ~/ra7-01/theme/turoblau /var/www/moodle/public/theme/
+sudo chown -R www-data:www-data /var/www/moodle/public/theme/turoblau
+sudo -u www-data php /var/www/moodle/admin/cli/upgrade.php --non-interactive
+sudo -u www-data php /var/www/moodle/admin/cli/cfg.php --name=theme --set=turoblau
+sudo -u www-data php /var/www/moodle/admin/cli/purge_caches.php
+```
+
+El tema amb el nom antic (`theme_puigventos`) ja estava instal·lat, i el vaig desinstal·lar:
+
+```bash
+sudo -u www-data php /var/www/moodle/admin/cli/uninstall_plugins.php --plugins=theme_puigventos --run
+```
+
+![Selecció del tema Turó Blau](captures/08-tema-seleccio.png)
+
+*Administració del lloc → Aparença → Temes: Turó Blau com a tema actual.*
+
+![Pàgina d'inici de sessió amb el tema](captures/09-tema-login.png)
+
+*Pàgina d'inici de sessió amb el logo, la franja blava i el botó en forma de píndola.*
+
+![Peu de pàgina del centre](captures/10-tema-peu-pagina.png)
+
+*Peu de pàgina sobreescrit: el nom i l'adreça de l'Institut Turó Blau sobre fons blau amb vora groga.*
+
+### 3.3 Connector: Attendance (`mod_attendance`)
+
+**Per què l'he triat:** passar llista és una feina diària de qualsevol professor d'institut, i Moodle no la porta de sèrie. Attendance permet crear sessions (una per classe), marcar cada alumne com a present, amb retard, excusat o absent, veure'n el percentatge d'assistència i treure'n informes; l'alumne veu la seva pròpia assistència. És un dels connectors més utilitzats del directori, el manté Dan Marsden (Catalyst IT) i té el codi a GitHub (https://github.com/danmarsden/moodle-mod_attendance). He instal·lat la versió `2026111201`, que requereix Moodle `2026081800` (5.3).
+
+**Instal·lació (per línia d'ordres):** he descarregat la branca `MOODLE_503_STABLE` de GitHub, l'he copiat a `public/mod/attendance` i he executat l'actualització. A la VM no hi havia `unzip`, per això el ZIP s'ha descomprimit amb el mòdul `zipfile` de Python (també es pot instal·lar `unzip` amb `sudo apt install unzip`).
+
+```bash
+cd /tmp
+wget https://github.com/danmarsden/moodle-mod_attendance/archive/refs/heads/MOODLE_503_STABLE.zip
+python3 -m zipfile -e MOODLE_503_STABLE.zip .
+sudo cp -r moodle-mod_attendance-MOODLE_503_STABLE /var/www/moodle/public/mod/attendance
+sudo chown -R www-data:www-data /var/www/moodle/public/mod/attendance
+sudo -u www-data php /var/www/moodle/admin/cli/upgrade.php --non-interactive
+```
+
+L'alternativa des del web és descarregar el ZIP de https://moodle.org/plugins/mod_attendance i pujar-lo a **Administració del lloc → Connectors → Instal·la connectors**; després, a **Notificacions**, s'actualitza la base de dades.
+
+**Usuaris i curs de prova:** he creat el curs **Curs de prova** (nom curt `PROVA`) i els usuaris `profe1` («Pere Professor») i `alumne1` («Anna Alumna»), amb correus `@turoblau.example`, amb un petit script PHP de línia d'ordres (`user_create_user`, `create_course` i inscripció manual): `profe1` com a professor amb permís d'edició (*editingteacher*) i `alumne1` com a alumne (*student*).
+
+**Ús al curs de prova:** la configuració del connector s'ha deixat per defecte. `[REVISA: l'enunciat demana «configura'l»; si canvies algun paràmetre del connector o de l'activitat, explica-ho aquí]`
+
+1. Com a `profe1`: s'afegeix l'activitat *Attendance* «Assistència» a la secció 1 del Curs de prova.
+2. S'hi crea una sessió el 20/12/2026 («Regular class session»).
+3. Es passa llista: Anna Alumna, *Present* (P, 2/2, 100 %).
+4. Com a `alumne1`: s'obre l'activitat i es veu la pròpia assistència: *Present*, 2/2, 100 %.
+
+![Connector instal·lat](captures/11-connector-installat.png)
+
+*Administració del lloc → Connectors → Visió general dels connectors, apartat «Additional plugins»: `mod_attendance` instal·lat, versió 2026111201.*
+
+![Passar llista com a professor](captures/12-connector-professor.png)
+
+*Informe de l'activitat «Assistència» vist per `profe1`: Anna Alumna marcada com a present a la sessió del 20/12/2026 (2/2, 100 %).*
+
+![Assistència vista per l'alumne](captures/13-connector-alumne.png)
+
+*`alumne1` veu la seva assistència al Curs de prova: Present, 2/2, 100 %.*
+
+### 3.4 Textos: personalització de l'idioma
+
+L'idioma del lloc és l'anglès (`en`), el que deixa `install.php` per defecte. A **Administració del lloc → Idioma → Personalització de l'idioma** (*Language customisation*), des de la interfície web, es tria `en`, s'obre el component `core` i es canvien aquestes cadenes:
+
+| Component | Identificador | Text original | Text nou |
+|---|---|---|---|
+| `core` (`moodle.php`) | `home` | Home | Turó Blau campus |
+| `core` (`moodle.php`) | `mycourses` | My courses | My Turó Blau courses |
+| `core` (`moodle.php`) | `loginwelcomeback` | Welcome back | Benvingut/da al campus Turó Blau! |
+
+En acabar, **Desa els canvis al paquet d'idioma**. Les cadenes personalitzades es desen a `moodledata/lang/en_local/moodle.php` (comprovat al servidor), de manera que no es toca cap fitxer del nucli i es mantenen quan s'actualitza Moodle. Si més endavant s'instal·la el paquet `ca` i es posa com a idioma per defecte, cal repetir els canvis per a `ca`.
+
+A Moodle 5.3, els enllaços *Home* i *My courses* de la navegació superior estan desactivats per defecte (`enablemyhome = 0`, `enablemycourses = 0`), i sense ells no es veurien les cadenes `home` i `mycourses`. Els he activat (equival a **Administració del lloc → Aparença → Navegació**):
+
+```bash
+sudo -u www-data php /var/www/moodle/admin/cli/cfg.php --name=enablemyhome --set=1
+sudo -u www-data php /var/www/moodle/admin/cli/cfg.php --name=enablemycourses --set=1
+```
+
+![Personalització de l'idioma](captures/14-idioma-personalitzacio.png)
+
+*Editor de la personalització de l'idioma (`en`, component `core`) amb les cadenes `home`, `mycourses` i `loginwelcomeback` modificades.*
+
+![Cadenes canviades a la interfície](captures/15-idioma-resultat.png)
+
+*La pàgina «My Turó Blau courses» i la navegació superior amb «Turó Blau campus» i «My Turó Blau courses».*
+
+### 3.5 Taula de personalitzacions
+
+| Què | Per què | Fitxers o opcions | Com s'ha comprovat |
+|---|---|---|---|
+| Nom del lloc | Que el campus porti el nom del centre | `.env` (`NOM_COMPLET="Campus virtual Institut Turó Blau"`, `NOM_CURT="TuroBlau"`) → `install.php --fullname --shortname` | El nom surt a la pestanya del navegador i a la pàgina d'inici |
+| Tema fill `theme_turoblau` | Aparença del centre sense tocar Boost | `public/theme/turoblau/`; `cfg.php --name=theme --set=turoblau` (Aparença → Temes) | Tema actiu a totes les pàgines (captura 08) |
+| Colors del centre | Identitat visual (blau i groc) | `lib.php` (`theme_turoblau_get_pre_scss`) | Botons, enllaços i barra de navegació en blau i groc |
+| Logo | Identitat visual | `pix/logo.png` desat als paràmetres `logo` i `logocompact` (Aparença → Logos) amb la File API | Logo a la pàgina d'inici de sessió i a la barra superior (captura 09) |
+| 4 regles SCSS | Estil propi del centre | `scss/turoblau.scss` | Línia groga a la barra, botons píndola, peu blau, franja al login (captures 09 i 10) |
+| Peu de pàgina | Mostrar el nom i l'adreça del centre | `templates/theme_boost/footer.mustache`, `lang/*/theme_turoblau.php` | El peu surt a totes les pàgines (captura 10) |
+| Connector Attendance | Passar llista a classe | `public/mod/attendance/` (branca `MOODLE_503_STABLE`, versió 2026111201); `upgrade.php` | El professor passa llista i l'alumne la consulta (captures 11, 12 i 13) |
+| 3 cadenes d'idioma | Textos propis del campus | Idioma → Personalització de l'idioma (`en`) → `moodledata/lang/en_local/moodle.php` | Textos nous a la navegació (captura 15) |
+| Enllaços *Home* i *My courses* | Que es vegin a la navegació (i, amb ells, les cadenes noves) | `cfg.php --name=enablemyhome --set=1` i `--name=enablemycourses --set=1` (Aparença → Navegació) | Els dos enllaços surten a la barra superior (captura 15) |
+
+### 3.6 Verificació
+
+Les comprovacions del professor s'han fet entrant com a `profe1` amb l'opció **Entra com a** (*Log in as*) de l'administrador, i les de l'alumne iniciant sessió de debò com a `alumne1`:
+
+| Prova | `profe1` (professor) | `alumne1` (alumne) |
+|---|---|---|
+| Tema, colors i logo | OK | OK |
+| Peu de pàgina del centre | OK | OK |
+| Attendance | Crea la sessió i passa llista: OK | Veu la seva assistència (Present, 2/2, 100 %): OK |
+| Cadenes d'idioma | OK | OK |
+
+![Tema vist pel professor](captures/16-verificacio-professor.png)
+
+*El Curs de prova vist per `profe1` (Pere Professor), amb el tema i el logo del centre.*
+
+![Tema vist per l'alumne](captures/17-verificacio-alumne.png)
+
+*El Curs de prova vist per `alumne1` (Anna Alumna), amb el mateix tema i les cadenes personalitzades.*
+
+Després es buida la memòria cau i es torna a comprovar tot:
+
+```bash
+sudo -u www-data php /var/www/moodle/admin/cli/purge_caches.php
+```
+
+![Canvis després de buidar la memòria cau](captures/18-verificacio-despres-cau.png)
+
+*La pàgina «My Turó Blau courses» com a `alumne1` després de `purge_caches.php`: el tema, el peu de pàgina i les cadenes es mantenen.*
+
+---
+
+## 4. Activitat 4. Neteja
+
+`[OMPLE: encara no s'ha fet; es farà quan la pràctica estigui avaluada]`
+
+Quan la pràctica estigui avaluada, a la consola de Google Cloud:
+
+1. **Compute Engine → VM instances:** esborrar (*Delete*) la VM `moodle-sergi` (i la de prova, si encara hi és). El disc d'arrencada s'esborra amb la VM.
+2. **Compute Engine → Disks:** comprovar que no queda cap disc i esborrar-ne els que quedin.
+3. **Compute Engine → Snapshots:** esborrar-ne totes, si n'hi ha.
+4. **VPC network → IP addresses:** seleccionar `moodle-ip` i **Release static address** (esborrar la VM no allibera la IP, i una IP estàtica sense assignar es cobra més cara).
+5. **VPC network → Firewall:** esborrar `default-allow-http` i `default-allow-https` (es van crear amb la VM) i `default-allow-rdp` si encara hi és. La regla `default-allow-ssh` ja venia amb la xarxa `default`: es pot deixar (restringida a la meva IP) o esborrar també.
+6. Esborrar `moodle-sergi` i `moodle-sergi.pub` de `~/.ssh` a l'ordinador (la clau pública anava a la VM i s'esborra amb ella).
+7. A DuckDNS, esborrar el subdomini.
+8. Opcional: **IAM & Admin → Settings → Shut down** per tancar tot el projecte.
+
+```bash
+gcloud compute instances delete moodle-sergi --zone=europe-southwest1-b
+gcloud compute addresses delete moodle-ip --region=europe-southwest1
+gcloud compute firewall-rules delete default-allow-http default-allow-https
+gcloud compute disks list; gcloud compute snapshots list; gcloud compute addresses list   # han de sortir buides
+```
+
+![VM esborrades](captures/19-neteja-gcp-vm.png)
+
+*Compute Engine → VM instances sense cap VM.* `[OMPLE: fes aquesta captura quan s'hagi posat la nota]`
+
+![IP alliberada](captures/20-neteja-gcp-ip.png)
+
+*VPC network → IP addresses sense cap IP estàtica.* `[OMPLE: fes aquesta captura quan s'hagi posat la nota]`
+
+---
+
+## Problemes i solucions
+
+| Problema | Causa | Solució |
+|---|---|---|
+| Moodle 5.3 no admet la versió de MariaDB d'Ubuntu | Ubuntu 24.04 porta MariaDB 10.11 i Moodle 5.3 demana la 11.4 | `install_lamp.sh` afegeix el repositori oficial de MariaDB amb la sèrie 11.4 (instal·lada: 11.4.14) |
+| `setup_letsencrypt_https.sh` es quedava aturat uns minuts al final | Sense terminal (TTY), `certbot renew --dry-run` espera un temps a l'atzar (fins a uns 8 minuts) abans de provar la renovació | Afegir `--no-random-sleep-on-renew` a l'ordre del script |
+| La pàgina Entorn mostrava un avís a la comprovació de Composer | El paquet `.tgz` de Moodle no porta la carpeta `vendor/` | `deploy_moodle.sh` instal·la Composer i executa `composer install --no-dev --classmap-authoritative` com a `www-data`; després, totes les comprovacions en «OK» |
+| Les cadenes noves `home` i `mycourses` no es veien | A Moodle 5.3 els enllaços *Home* i *My courses* estan desactivats per defecte (`enablemyhome = 0`, `enablemycourses = 0`) | Activar-los amb `cfg.php` (Aparença → Navegació) |
+| El nom del centre que havia triat era d'un institut real | «Institut Puig Ventós» existeix de debò, i l'enunciat demana un centre inventat | Canviar-ho tot a «Institut Turó Blau» (nom del lloc, tema `theme_turoblau`, peu, cadenes, README) i desinstal·lar `theme_puigventos` amb `uninstall_plugins.php` |
+| No es podia descomprimir el ZIP del connector | A la VM no hi havia `unzip` | Descomprimir-lo amb `python3 -m zipfile -e` (o instal·lar `unzip` amb `apt`) |
+
+## Valoració personal
+
+`[REVISA: encara per escriure amb la teva experiència; aquest és un esborrany]`
+
+- **Què m'ha costat més:** fer que els scripts funcionessin de debò sense cap pas manual, i entendre l'ordre dels scripts (Certbot necessita l'host virtual del port 80 i el domini ja apuntant al servidor).
+- **Què he après:** a desplegar una aplicació web real a Google Cloud (Compute Engine, regles de tallafoc de la VPC, IP externa estàtica, claus SSH), a automatitzar una instal·lació amb Bash i un `.env`, a configurar HTTPS amb Let's Encrypt, i a personalitzar Moodle sense tocar el nucli: tema fill, plantilles Mustache, connectors i personalització de l'idioma. També he entès per què `public/` i `moodledata` han d'estar separats.
+- **Què milloraria:** fer que els scripts també instal·lessin el tema i el connector, i fer còpies de seguretat automàtiques de la base de dades i de moodledata.
+
+## Temps dedicat
+
+`[OMPLE: posa-hi les hores reals]`
+
+| Activitat | Hores |
+|---|---|
+| Lectura de la teoria i de l'enunciat | `[OMPLE]` |
+| Activitat 1. El servidor | `[OMPLE]` |
+| Activitat 2. El desplegament automatitzat (inclou la prova des de zero) | `[OMPLE]` |
+| Activitat 3. La personalització | `[OMPLE]` |
+| Activitat 4. Neteja | `[OMPLE]` |
+| Documentació (README i captures) | `[OMPLE]` |
+| **Total** | `[OMPLE]` |

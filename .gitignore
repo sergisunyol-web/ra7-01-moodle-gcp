@@ -1,0 +1,6 @@
+# El .env té contrasenyes: no es puja mai
+.env
+*.pem
+# Clau SSH privada (ssh-keygen -f moodle-sergi) i la pública
+moodle-sergi
+moodle-sergi.pub
